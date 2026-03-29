@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>舞蹈汇演节目编排系统</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f7fa;
+            color: #333;
+        }
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+        }
+        .control-panel {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            align-items: center;
+        }
+        input[type="file"] {
+            border: 1px solid #ddd;
+            padding: 8px;
+            border-radius: 4px;
+            flex-grow: 1;
+        }
+        .search-box {
+            display: flex;
+            gap: 10px;
+            flex-grow: 1;
+        }
+        input[type="text"] {
+            flex-grow: 1;
+            padding: 8px 12px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover {
+            background-color: #2980b9;
+        }
+        .status {
+            width: 100%;
+            font-size: 0.9em;
+            color: #666;
+            margin-top: -5px;
+        }
+        /* 节目列表样式 */
+        #programList {
+            list-style-type: none;
+            padding: 0;
+            margin: 0;
+        }
+        .program-item {
+            background: white;
+            margin-bottom: 10px;
+            padding: 15px;
+            border-radius: 6px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            cursor: grab;
+            display: flex;
+            flex-direction: column;
+            border-left: 5px solid #3498db;
+            transition: all 0.2s;
+        }
+        .program-item:active {
+            cursor: grabbing;
+        }
+        .program-item.dragging {
+            opacity: 0.5;
+            background: #eef2f5;
+        }
+        .program-title {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+        .program-performers {
+            font-size: 0.9em;
+            color: #555;
+        }
+        /* 待定节目样式 */
+        .program-item.tbd {
+            border-left-color: #e74c3c;
+            background-color: #fdf2f0;
+        }
+        .program-item.tbd .program-title {
+            color: #e74c3c;
+        }
+        /* 搜索高亮样式 */
+        .program-item.highlight {
+            border-left-color: #f1c40f;
+            background-color: #fcf9e3;
+            transform: scale(1.02);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+        }
+        .highlight-text {
+            background-color: #f1c40f;
+            color: #000;
+            font-weight: bold;
+            padding: 0 3px;
+            border-radius: 3px;
+        }
+        .prog-index {
+            display: inline-block;
+            min-width: 24px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>舞蹈汇演节目编排</h1>
+
+    <div class="control-panel">
+        <input type="file" id="fileInput" accept=".xlsx, .xls, .csv">
+        <div class="search-box">
+            <input type="text" id="searchInput" placeholder="输入演员姓名进行搜索高亮...">
+            <button onclick="searchPerformer()">搜索</button>
+        </div>
+        <div class="status" id="statusText">请上传 Excel 或 CSV 文件，每一列第一行为节目名，下方为演员。</div>
+    </div>
+
+    <ul id="programList"></ul>
+
+    <script>
+        let globalSchedule = []; 
+        let totalOriginalPrograms = 0; 
+
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, {type: 'array'});
+                
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                
+                const json = XLSX.utils.sheet_to_json(worksheet, {header: 1});
+                processData(json);
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        function processData(rows) {
+            if (rows.length === 0) {
+                alert("文件为空");
+                return;
+            }
+
+            let programs = [];
+            const numCols = rows[0].length;
+
+            for (let c = 0; c < numCols; c++) {
+                const progName = rows[0][c];
+                if (!progName || String(progName).trim() === '') continue;
+
+                let nameStr = String(progName).trim();
+                
+                let isJoyful = nameStr.includes('!') || nameStr.includes('！');
+                let isFinale = nameStr.includes('*') || nameStr.includes('＊');
+                
+                let cleanName = nameStr.replace(/[!！*＊]/g, '').trim();
+
+                let performers = [];
+                for (let r = 1; r < rows.length; r++) {
+                    const performer = rows[r][c];
+                    if (performer && String(performer).trim() !== '') {
+                        performers.push(String(performer).trim());
+                    }
+                }
+                
+                programs.push({ 
+                    name: nameStr, 
+                    cleanName: cleanName,
+                    performers: performers,
+                    isJoyful: isJoyful,
+                    isFinale: isFinale
+                });
+            }
+
+            totalOriginalPrograms = programs.length;
+            document.getElementById('statusText').innerText = `成功读取 ${totalOriginalPrograms} 个节目，正在应用高级排位算法...`;
+            
+            globalSchedule = generateOptimizedSchedule(programs);
+            renderList(globalSchedule);
+            
+            document.getElementById('statusText').innerText = `排序完成！正式节目：${totalOriginalPrograms}个。插入了 ${globalSchedule.filter(p => p.isTBD).length} 个【待定节目】。（已应用：高级排位与多重特定约束机制）`;
+        }
+
+        function generateOptimizedSchedule(programs) {
+            let bestSchedule = null;
+            let minTBDCount = Infinity;
+            let minPenaltySum = Infinity;
+            const N = programs.length; 
+
+            for (let i = 0; i < 5000; i++) {
+                let unplaced = [...programs].sort(() => Math.random() - 0.5);
+                let currentSchedule = [];
+                let lastSeenIndex = {}; 
+                let tbdCount = 0;
+                let totalPenalty = 0; 
+
+                while (unplaced.length > 0) {
+                    let bestCandidates = [];
+                    let lowestPenalty = Infinity;
+
+                    for (let j = 0; j < unplaced.length; j++) {
+                        const prog = unplaced[j];
+                        let isValid = true;
+                        let gap2Count = 0;
+                        let currentProgPenalty = 0;
+                        let currentIndex = currentSchedule.length;
+
+                        for (const person of prog.performers) {
+                            if (lastSeenIndex[person] !== undefined) {
+                                let gap = currentIndex - lastSeenIndex[person];
+                                
+                                if (gap <= 1) {
+                                    isValid = false;
+                                    break;
+                                } else if (gap === 2) {
+                                    if (person.includes('李贤琦')) {
+                                        isValid = false;
+                                        break;
+                                    }
+                                    gap2Count++;
+                                    if (person.includes('苏子越') || person.includes('应铠秀') || person.includes('应凯秀')) {
+                                        currentProgPenalty += 10; 
+                                    } else {
+                                        currentProgPenalty += 10000; 
+                                    }
+                                }
+                            }
+                        }
+
+                        if (gap2Count >= 3) {
+                            isValid = false;
+                        }
+
+                        if (isValid) {
+                            if (prog.isJoyful) {
+                                currentProgPenalty -= 100; 
+                                if (currentIndex > 0 && currentSchedule[currentIndex - 1].isJoyful) {
+                                    currentProgPenalty += 500;
+                                }
+                                if (currentIndex >= N * 0.66) {
+                                    currentProgPenalty += 2000; 
+                                }
+                            }
+
+                            if (prog.isFinale) {
+                                currentProgPenalty += (N - currentIndex) * 1000; 
+                            }
+
+                            if (prog.cleanName.includes('莲鼓乐歌行')) {
+                                if (currentIndex === 0) {
+                                    currentProgPenalty += 50000; 
+                                } else {
+                                    currentProgPenalty -= (10000 - currentIndex * 1000);
+                                }
+                            }
+
+                            if (prog.cleanName.includes('火辣辣的爱') || prog.cleanName.includes('只此青绿')) {
+                                currentProgPenalty -= 500; 
+                            }
+
+                            if (prog.cleanName.includes('听纱')) {
+                                let hasDependencies = currentSchedule.some(p => 
+                                    p.cleanName && (p.cleanName.includes('火辣辣的爱') || p.cleanName.includes('只此青绿'))
+                                );
+                                if (!hasDependencies) {
+                                    currentProgPenalty += 20000; 
+                                }
+                            }
+
+                            if (currentProgPenalty < lowestPenalty) {
+                                lowestPenalty = currentProgPenalty;
+                                bestCandidates = [{prog: prog, index: j, penalty: currentProgPenalty}];
+                            } else if (currentProgPenalty === lowestPenalty) {
+                                bestCandidates.push({prog: prog, index: j, penalty: currentProgPenalty});
+                            }
+                        }
+                    }
+
+                    if (bestCandidates.length > 0) {
+                        let chosen = bestCandidates[Math.floor(Math.random() * bestCandidates.length)];
+                        let currentIndex = currentSchedule.length;
+                        currentSchedule.push(chosen.prog);
+                        chosen.prog.performers.forEach(person => lastSeenIndex[person] = currentIndex);
+                        unplaced.splice(chosen.index, 1);
+                        totalPenalty += chosen.penalty;
+                    } else {
+                        currentSchedule.push({ name: "【待定节目】", cleanName: "【待定节目】", performers: [], isTBD: true, isJoyful: false, isFinale: false });
+                        tbdCount++;
+                    }
+                }
+
+                if (tbdCount < minTBDCount || (tbdCount === minTBDCount && totalPenalty < minPenaltySum)) {
+                    minTBDCount = tbdCount;
+                    minPenaltySum = totalPenalty;
+                    bestSchedule = currentSchedule;
+                    
+                    if (minTBDCount === 0 && minPenaltySum < 0) break; 
+                }
+            }
+            return bestSchedule;
+        }
+
+        function renderList(schedule, searchName = "") {
+            const ul = document.getElementById('programList');
+            ul.innerHTML = '';
+
+            schedule.forEach((prog, index) => {
+                const li = document.createElement('li');
+                li.className = 'program-item';
+                li.draggable = true;
+                
+                // 【修复核心】：将原始节目数据对象绑定到生成的 HTML 元素上
+                li.progData = prog; 
+
+                if (prog.isTBD) li.classList.add('tbd');
+
+                let isHit = false;
+                let performersHtml = prog.performers.map(p => {
+                    if (searchName && p.includes(searchName)) {
+                        isHit = true;
+                        return `<span class="highlight-text">${p}</span>`;
+                    }
+                    return p;
+                }).join('，');
+
+                if (isHit) {
+                    li.classList.add('highlight');
+                }
+
+                li.innerHTML = `
+                    <div class="program-title"><span class="prog-index">${index + 1}</span>. ${prog.cleanName}</div>
+                    <div class="program-performers">${prog.performers.length > 0 ? '演员：' + performersHtml : '需准备备用节目用于缓冲换装时间'}</div>
+                `;
+                ul.appendChild(li);
+            });
+
+            setupDragAndDrop();
+        }
+
+        function searchPerformer() {
+            const searchName = document.getElementById('searchInput').value.trim();
+            // 直接使用当前 globalSchedule 渲染
+            renderList(globalSchedule, searchName);
+            if (searchName) {
+                document.getElementById('statusText').innerText = `正在高亮显示包含演员 "${searchName}" 的节目。可以直接长按拖动列表项手动调整顺序。`;
+            } else {
+                document.getElementById('statusText').innerText = `已取消搜索高亮。`;
+            }
+        }
+
+        function updateIndices() {
+            const indexSpans = document.querySelectorAll('.program-item .prog-index');
+            indexSpans.forEach((span, i) => {
+                span.innerText = i + 1;
+            });
+        }
+
+        function setupDragAndDrop() {
+            const list = document.getElementById('programList');
+            let draggingItem = null;
+
+            list.addEventListener('dragstart', (e) => {
+                draggingItem = e.target;
+                setTimeout(() => e.target.classList.add('dragging'), 0);
+            });
+
+            list.addEventListener('dragend', (e) => {
+                e.target.classList.remove('dragging');
+                draggingItem = null;
+                updateIndices(); // 更新序号
+
+                // 【修复核心】：拖拽结束后，遍历当前的 HTML 列表，把新顺序同步写回 globalSchedule 数据数组
+                const currentItems = document.querySelectorAll('#programList .program-item');
+                let newSchedule = [];
+                currentItems.forEach(item => {
+                    if(item.progData) {
+                        newSchedule.push(item.progData);
+                    }
+                });
+                globalSchedule = newSchedule;
+            });
+
+            list.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                const afterElement = getDragAfterElement(list, e.clientY);
+                if (afterElement == null) {
+                    list.appendChild(draggingItem);
+                } else {
+                    list.insertBefore(draggingItem, afterElement);
+                }
+            });
+        }
+
+        function getDragAfterElement(container, y) {
+            const draggableElements = [...container.querySelectorAll('.program-item:not(.dragging)')];
+            return draggableElements.reduce((closest, child) => {
+                const box = child.getBoundingClientRect();
+                const offset = y - box.top - box.height / 2;
+                if (offset < 0 && offset > closest.offset) {
+                    return { offset: offset, element: child };
+                } else {
+                    return closest;
+                }
+            }, { offset: Number.NEGATIVE_INFINITY }).element;
+        }
+    </script>
+</body>
+</html>
